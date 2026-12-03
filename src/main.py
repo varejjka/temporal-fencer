@@ -11,6 +11,23 @@ import logging
 from requests.exceptions import HTTPError
 from datetime import datetime, timezone
 
+def getConfig():
+    return {
+        "temporalLocalInstance": os.getenv("TEMPORAL_LOCAL_INSTANCE", None),
+        "temporalNamespaces": [i.strip() for i in os.getenv("TEMPORAL_NAMESPACES", "default").split(",")],  # comma separated list
+        "temporalClusterMeta": json.loads(os.getenv("TEMPORAL_CLUSTER_META", "{}")),  # example '{"active": "temporal-frontend", "temporal-b": "temporal-b-frontend"}'    
+        "temporalHttpApiProto": os.getenv("TEMPORAL_HTTP_API_PROTO", "http"),
+        "temporalHttpApiPort": os.getenv("TEMPORAL_HTTP_API_PORT", "7243"),
+        "temporalGrpcPort": os.getenv("TEMPORAL_GRPC_PORT", "7233"),
+        "etcdHost": os.getenv("ETCD_HOST", "temporal-haproxy"),
+        "etcdPort": os.getenv("ETCD_PORT", "2379"),
+        "checkInterval": int(os.getenv("CHECK_INTERVAL_SECONDS", "5")),
+        "requestTimeout": int(os.getenv("REQUEST_TIMEOUT_SECONDS", "3")), # timeout for requests
+        "logHeartbeatInterval": int(os.getenv("LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
+        "dryRun": int(os.getenv("FENCE_DRY_RUN", "0")),
+        "gracePeriod": int(os.getenv("FENCE_GRACE_PERIOD_SECONDS", "60")) # time to wait before fence attempt
+    }
+
 def main():
     signal.signal(signal.SIGTERM, handleSigterm)
     lastHeartbeatLogTime = time.monotonic()
@@ -23,7 +40,7 @@ def main():
 def handleSigterm(signum, frame):
     stop.set()
 
-def logHeartBeat(logTime, leader):
+def logHeartBeat(logTime):
     now = time.monotonic()
     if now - logTime >= config["logHeartbeatInterval"]:
         log.info(f"I'm alive")
