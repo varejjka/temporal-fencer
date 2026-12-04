@@ -31,7 +31,6 @@ def getConfig():
     }
 
 def main():
-    needFence = False
     ts = 0
     signal.signal(signal.SIGTERM, handleSigterm)
     lastHeartbeatLogTime = time.monotonic()
