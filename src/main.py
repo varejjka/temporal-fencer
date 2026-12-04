@@ -21,13 +21,13 @@ def getConfig():
         "etcdHost": os.getenv("ETCD_HOST", "temporal-haproxy"),
         "etcdPort": os.getenv("ETCD_PORT", "2379"),
         "haproxyMgmtService": os.getenv("FENCER_HAPROXY_MGMT_SERVICE", "temporal-haproxy-mgmt"),
-        "haproxyMgmtPort": os.getenv("FENCER_HAPROXY_MGMT_PORT", "9999"),        
+        "haproxyMgmtPort": int(os.getenv("FENCER_HAPROXY_MGMT_PORT", "9999")),        
         "checkInterval": int(os.getenv("FENCER_CHECK_INTERVAL_SECONDS", "5")),
         "requestTimeout": int(os.getenv("FENCER_REQUEST_TIMEOUT_SECONDS", "3")), # timeout for requests
         "logHeartbeatInterval": int(os.getenv("FENCER_LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
         "dryRun": os.getenv("FENCE_DRY_RUN", "0") == "1",
-        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",")],
-        "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "60")) # time to wait before fence attempt
+        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex1.ru").split(",")],
+        "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "10")) # time to wait before fence attempt
     }
 
 def main():
