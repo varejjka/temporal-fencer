@@ -27,34 +27,43 @@ def getConfig():
         "logHeartbeatInterval": int(os.getenv("FENCER_LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
         "dryRun": os.getenv("FENCE_DRY_RUN", "0") == "1",
         "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",")],
-        "dataDir": os.getenv("FENCER_DATA", "/fencer/data.json"),
+        "data": os.getenv("FENCER_DATA", "/fencer/data.json"),
+        "forceUnfence": os.getenv("FENCER_FLUSH_DATA", "0") == "1",
         "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "60")) # time to wait before fence attempt
     }
 
 def main():
-    IsolationTime = 0
+    isolationTs = 0
     signal.signal(signal.SIGTERM, handleSigterm)
     lastHeartbeatLogTime = time.monotonic()
     while not stop.is_set():
         socket.gethostbyname_ex(config["haproxyMgmtService"])
-        if checkIsolation(): # if all checks failed
+        if data["fenced"]:  # if fencing active in data file
+            log.info("Fencing active in data file! Will fence without checks!")
+            fenceNamespaces()
+        if checkIsolation(): # if all checks failed or f
             if not config["dryRun"]:
-                if IsolationTime == 0:
-                    IsolationTime = int(time.time())
+                if isolationTs == 0:
+                    isolationTs = int(time.time())
                 else:
-                    if int(time.time()) - IsolationTime > config["gracePeriod"]:
-                        for namespace in config['temporalNamespaces']:
-                            stopHaproxyFrontend(namespace)
-                        IsolationTime = 0
+                    if int(time.time()) - isolationTs > config["gracePeriod"]:
+                        fenceNamespaces()
+                        isolationTs = 0
+                        with open(config['data'], 'w', encoding='utf-8') as f:
+                            json.dump({"fenced": True, "ts": int(time.time())}, f)
                     else:
                         log.info("Will skip fence due to grace period")
             else:
                 log.info(f"DRY RUN")
         else:   # if not all checks failed
-            IsolationTime = 0
+            isolationTs = 0
         lastHeartbeatLogTime = logHeartBeat(lastHeartbeatLogTime)
         stop.wait(5)
     log.info("Got SIGTERM.")
+
+def fenceNamespaces():
+    for namespace in config['temporalNamespaces']:
+        stopHaproxyFrontend(namespace) 
 
 def checkIsolation() -> bool:
     return not any(f() for f in (checkEtcd, checkFailover, checkRemoteTemporals, checkExtraUrls))
@@ -134,6 +143,22 @@ def stopHaproxyFrontend(namespace) -> bool:
             log.error(f"Fence failed for namespace {namespace} on haproxy {ip}")
     return False
 
+def loadData():
+    if not os.path.exists(config['data']):
+        with open(config['data'], 'w', encoding='utf-8') as f:
+            json.dump({"fenced": False, "ts": int(time.time())}, f)
+            log.info("Data file not exists - created")
+
+    if config['forceUnfence']:
+        with open(config['data'], 'w', encoding='utf-8') as f:
+            json.dump({"fenced": False, "ts": int(time.time())}, f)
+            log.info("Unfenced by force")
+    
+    with open(config['data'], 'r', encoding='utf-8') as f:
+        data = json.load(f)
+        log.info('Data loaded')
+    return data
+
 if __name__ == "__main__":
     logging.basicConfig(
         stream=sys.stdout,
@@ -147,5 +172,6 @@ if __name__ == "__main__":
     remoteTemporalInstances = [v for v in config["temporalClusterMeta"].values()]
     remoteTemporalInstances.remove(config["temporalClusterMeta"][config["temporalLocalInstance"]])
     client = etcd3.client(host=config["etcdHost"], port=config["etcdPort"], timeout=config["requestTimeout"])
+    data = loadData()       
     log.info(f"Started.")
     main()
