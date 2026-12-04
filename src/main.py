@@ -4,60 +4,82 @@ import etcd3
 import requests
 import json
 import signal
-import subprocess
 import sys
 import threading
 import logging
 import grpc
-from requests.exceptions import HTTPError
-from datetime import datetime, timezone
-from grpc_health.v1 import health_pb2, health_pb2_grpc
+import socket
 
 def getConfig():
     return {
+        "nodeId": int(os.getenv("NODE_ID", "")),    # number
         "temporalLocalInstance": os.getenv("TEMPORAL_LOCAL_CLUSTERNAME", None), # cluster meta name, not DNS name
         "temporalNamespaces": [i.strip() for i in os.getenv("TEMPORAL_NAMESPACES", "default").split(",")],  # comma separated list
-        "temporalClusterMeta": json.loads(os.getenv("TEMPORAL_CLUSTER_META", "{}")),  # example '{"active": "temporal-frontend", "temporal-b": "temporal-b-frontend"}'    
-        "temporalHttpApiProto": os.getenv("TEMPORAL_HTTP_API_PROTO", "http"),
+        "temporalClusterMeta": json.loads(os.getenv("TEMPORAL_CLUSTER_META", "{}")),  # example '{"active": "temporal-frontend", "temporal-b": "temporal-b-frontend"}'
         "temporalHttpApiPort": os.getenv("TEMPORAL_HTTP_API_PORT", "7243"),
+        "failoverUrl": os.getenv("FENCER_FAILOVER_URL", "http://temporal-failover"),
         "temporalGrpcPort": os.getenv("TEMPORAL_GRPC_PORT", "7233"),
-        "servicesToCheck": [i.strip() for i in os.getenv("TEMPORAL_SERVICES_TO_CHECK", "frontend:7233, history:7234, matching:7235").split(",")],
         "etcdHost": os.getenv("ETCD_HOST", "temporal-haproxy"),
         "etcdPort": os.getenv("ETCD_PORT", "2379"),
-        "checkInterval": int(os.getenv("CHECK_INTERVAL_SECONDS", "5")),
-        "requestTimeout": int(os.getenv("REQUEST_TIMEOUT_SECONDS", "3")), # timeout for requests
-        "logHeartbeatInterval": int(os.getenv("LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
+        "haproxyMgmtService": os.getenv("FENCER_HAPROXY_MGMT_SERVICE", "temporal-haproxy-mgmt"),
+        "haproxyMgmtPort": os.getenv("FENCER_HAPROXY_MGMT_PORT", "9999"),        
+        "checkInterval": int(os.getenv("FENCER_CHECK_INTERVAL_SECONDS", "5")),
+        "requestTimeout": int(os.getenv("FENCER_REQUEST_TIMEOUT_SECONDS", "3")), # timeout for requests
+        "logHeartbeatInterval": int(os.getenv("FENCER_LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
         "dryRun": int(os.getenv("FENCE_DRY_RUN", "0")),
-        "gracePeriod": int(os.getenv("FENCE_GRACE_PERIOD_SECONDS", "60")), # time to wait before fence attempt
-        "failoverClusterPriority": [i.strip() for i in os.getenv("FAILOVER_CLUSTER_PRIORITY", "active, temporal-b, temporal-c").split(",")]
+        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",")],
+        "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "60")) # time to wait before fence attempt
     }
 
 def main():
     signal.signal(signal.SIGTERM, handleSigterm)
     lastHeartbeatLogTime = time.monotonic()
     while not stop.is_set():
-        localNamespaces = getLocalNamespaces()
-        if localNamespaces:
-            checkIsolation()
+        socket.gethostbyname_ex(config["haproxyMgmtService"])
+        if checkIsolation():
+                for namespace in config['temporalNamespaces']:
+                    stopHaproxyFrontend(namespace)
         lastHeartbeatLogTime = logHeartBeat(lastHeartbeatLogTime)
         stop.wait(5)
     log.info("Got SIGTERM.")
 
-# Get namespaces served by local temporal cluster
-def getLocalNamespaces():
-    localNamespaces = []
-    for namespace in config["temporalNamespaces"]:
-        try:
-            data = requests.get(f"{config['temporalHttpApiProxyUrl']}/api/v1/namespaces/{namespace}", timeout=config["requestTimeout"]).json()
-            if data["replicationConfig"]["activeClusterName"] == config["temporalLocalInstance"]:
-                localNamespaces.append(namespace)
-        except requests.RequestException as e:
-            log.warning(f"Cannot get namespace {namespace} data from http api. Error: {e}")        
-    return localNamespaces
-
 def checkIsolation():
-    pass
+    return not any(f() for f in (checkEtcd, checkFailover, checkRemoteTemporals, checkExtraUrls))
 
+def checkEtcd() -> bool:
+    try:
+        client.put(f"/fencer/{config['nodeId']}/heartbeat", str(int(time.time())))
+        return True
+    except Exception as e:
+        log.error(f"Etcd check failed with error {e}")
+        return False
+
+def checkRemoteTemporals() -> bool:
+    for temporal in remoteTemporalInstances:
+        addr = f"{temporal}:{config['temporalGrpcPort']}"
+        if grpcCheck(addr):
+            return True
+    log.error("All remote temporal frontends dead")
+    return False
+
+def checkFailover() -> bool:
+    try:
+        r = requests.get(f"{config['failoverUrl']}", timeout=config["requestTimeout"])
+        return r.status_code == 200
+    except requests.RequestException as e:
+        log.error(f"Check failover {config['failoverUrl']} failed")
+        return False
+
+def checkExtraUrls() -> bool:
+    for url in config['extraUrls']:
+        try:
+            r = requests.get(f"{url}", timeout=config["requestTimeout"])
+            return r.status_code == 200
+        except requests.RequestException as e:
+            log.warning(f"Check extra url {url} failed")
+    log.error("All extra urls unreacheable")        
+    return False
+                
 def handleSigterm(signum, frame):
     stop.set()
 
@@ -69,13 +91,36 @@ def logHeartBeat(logTime):
     return logTime
 
 def grpcCheck(target) -> bool:
-    with grpc.insecure_channel(target) as channel:
-        stub = health_pb2_grpc.HealthStub(channel)
+    try:
+        with grpc.insecure_channel(target) as channel:
+            call = channel.unary_unary(
+                "/temporal.api.workflowservice.v1.WorkflowService/GetSystemInfo",
+                request_serializer=lambda _: b"",
+                response_deserializer=lambda b: b,
+            )
+            call(None, timeout=config["requestTimeout"])
+            return True
+    except grpc.RpcError as e:
+        log.warning(f"GRPC check failed for {target} with error {e}")
+        return False
+
+
+def stopHaproxyFrontend(namespace) -> bool:
+    payload = f"disable frontend {namespace};shutdown sessions server {namespace}_{config['temporalLocalInstance']}/check\n".encode("utf-8")
+ 
+    _, _, podIps = socket.gethostbyname_ex(config["haproxyMgmtService"])
+    log.info(f"Haproxy pod ips: {podIps}")
+    for ip in set(podIps):
         try:
-            resp = stub.Check(health_pb2.HealthCheckRequest(service=""), timeout=config["requestTimeout"])
-            return resp.status == health_pb2.HealthCheckResponse.SERVING
-        except grpc.RpcError:
-            return False
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(2.0)
+                s.connect((ip, config["haproxyMgmtPort"]))
+                s.sendall(payload)
+                s.recv(4096)
+            return True
+        except OSError:
+            log.error(f"Fence failed for namespace {namespace} on haproxy {ip}")
+    return False
 
 if __name__ == "__main__":
     logging.basicConfig(
@@ -89,8 +134,6 @@ if __name__ == "__main__":
     config = getConfig()
     remoteTemporalInstances = [v for v in config["temporalClusterMeta"].values()]
     remoteTemporalInstances.remove(config["temporalClusterMeta"][config["temporalLocalInstance"]])
-    result = [f"{instance.removesuffix('-frontend')}-{service}" for instance in remoteTemporalInstances for service in config['servicesToCheck']]
-    print(result)
     client = etcd3.client(host=config["etcdHost"], port=config["etcdPort"], timeout=config["requestTimeout"])
     log.info(f"Started.")
     main()
