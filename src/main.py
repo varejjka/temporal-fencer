@@ -16,7 +16,6 @@ def getConfig():
         "temporalLocalInstance": os.getenv("TEMPORAL_LOCAL_CLUSTERNAME", None), # cluster meta name, not DNS name
         "temporalNamespaces": [i.strip() for i in os.getenv("TEMPORAL_NAMESPACES", "default").split(",")],  # comma separated list
         "temporalClusterMeta": json.loads(os.getenv("TEMPORAL_CLUSTER_META", "{}")),  # example '{"active": "temporal-frontend", "temporal-b": "temporal-b-frontend"}'
-        "temporalHttpApiPort": os.getenv("TEMPORAL_HTTP_API_PORT", "7243"),
         "failoverUrl": os.getenv("FENCER_FAILOVER_URL", "http://temporal-failover"),
         "temporalGrpcPort": os.getenv("TEMPORAL_GRPC_PORT", "7233"),
         "etcdHost": os.getenv("ETCD_HOST", "temporal-haproxy"),
@@ -26,7 +25,7 @@ def getConfig():
         "checkInterval": int(os.getenv("FENCER_CHECK_INTERVAL_SECONDS", "5")),
         "requestTimeout": int(os.getenv("FENCER_REQUEST_TIMEOUT_SECONDS", "3")), # timeout for requests
         "logHeartbeatInterval": int(os.getenv("FENCER_LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
-        "dryRun": int(os.getenv("FENCE_DRY_RUN", "0")),
+        "dryRun": os.getenv("FENCE_DRY_RUN", "0") == "1",
         "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",")],
         "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "60")) # time to wait before fence attempt
     }
@@ -37,8 +36,11 @@ def main():
     while not stop.is_set():
         socket.gethostbyname_ex(config["haproxyMgmtService"])
         if checkIsolation():
+            if not config["dryRun"]
                 for namespace in config['temporalNamespaces']:
                     stopHaproxyFrontend(namespace)
+            else:
+                log.info(f"DRY RUN")
         lastHeartbeatLogTime = logHeartBeat(lastHeartbeatLogTime)
         stop.wait(5)
     log.info("Got SIGTERM.")
@@ -104,10 +106,9 @@ def grpcCheck(target) -> bool:
         log.warning(f"GRPC check failed for {target} with error {e}")
         return False
 
-
 def stopHaproxyFrontend(namespace) -> bool:
-    payload = f"disable frontend {namespace};shutdown sessions server {namespace}_{config['temporalLocalInstance']}/check\n".encode("utf-8")
- 
+    log.info(f"Try to fence namespace {namespace}")
+    payload = f"disable frontend {namespace};shutdown sessions server {namespace}_{config['temporalLocalInstance']}/check\n".encode("utf-8") 
     _, _, podIps = socket.gethostbyname_ex(config["haproxyMgmtService"])
     log.info(f"Haproxy pod ips: {podIps}")
     for ip in set(podIps):
