@@ -26,29 +26,32 @@ def getConfig():
         "requestTimeout": int(os.getenv("FENCER_REQUEST_TIMEOUT_SECONDS", "3")), # timeout for requests
         "logHeartbeatInterval": int(os.getenv("FENCER_LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
         "dryRun": os.getenv("FENCE_DRY_RUN", "0") == "1",
-        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex1.ru").split(",")],
-        "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "10")) # time to wait before fence attempt
+        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",")],
+        "dataDir": os.getenv("FENCER_DATA", "/fencer/data.json"),
+        "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "60")) # time to wait before fence attempt
     }
 
 def main():
-    ts = 0
+    IsolationTime = 0
     signal.signal(signal.SIGTERM, handleSigterm)
     lastHeartbeatLogTime = time.monotonic()
     while not stop.is_set():
         socket.gethostbyname_ex(config["haproxyMgmtService"])
         if checkIsolation(): # if all checks failed
             if not config["dryRun"]:
-                if ts == 0:
-                    ts = int(time.time())
+                if IsolationTime == 0:
+                    IsolationTime = int(time.time())
                 else:
-                    if int(time.time()) - ts > config["gracePeriod"]:
+                    if int(time.time()) - IsolationTime > config["gracePeriod"]:
                         for namespace in config['temporalNamespaces']:
                             stopHaproxyFrontend(namespace)
-                        ts = 0
+                        IsolationTime = 0
                     else:
                         log.info("Will skip fence due to grace period")
             else:
                 log.info(f"DRY RUN")
+        else:   # if not all checks failed
+            IsolationTime = 0
         lastHeartbeatLogTime = logHeartBeat(lastHeartbeatLogTime)
         stop.wait(5)
     log.info("Got SIGTERM.")
@@ -111,7 +114,7 @@ def grpcCheck(target) -> bool:
             call(None, timeout=config["requestTimeout"])
             return True
     except grpc.RpcError as e:
-        log.warning(f"GRPC check failed for {target} with error {e}")
+        log.warning(f"GRPC check failed for {target}")
         return False
 
 def stopHaproxyFrontend(namespace) -> bool:

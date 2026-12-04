@@ -1,4 +1,2 @@
 python3-etcd3
 requests
-grpcio 
-grpcio-health-checking
