@@ -31,21 +31,30 @@ def getConfig():
     }
 
 def main():
+    needFence = False
+    ts = 0
     signal.signal(signal.SIGTERM, handleSigterm)
     lastHeartbeatLogTime = time.monotonic()
     while not stop.is_set():
         socket.gethostbyname_ex(config["haproxyMgmtService"])
-        if checkIsolation():
-            if not config["dryRun"]
-                for namespace in config['temporalNamespaces']:
-                    stopHaproxyFrontend(namespace)
+        if checkIsolation(): # if all checks failed
+            if not config["dryRun"]:
+                if ts == 0:
+                    ts = int(time.time())
+                else:
+                    if int(time.time()) - ts > config["gracePeriod"]:
+                        for namespace in config['temporalNamespaces']:
+                            stopHaproxyFrontend(namespace)
+                        ts = 0
+                    else:
+                        log.info("Will skip fence due to grace period")
             else:
                 log.info(f"DRY RUN")
         lastHeartbeatLogTime = logHeartBeat(lastHeartbeatLogTime)
         stop.wait(5)
     log.info("Got SIGTERM.")
 
-def checkIsolation():
+def checkIsolation() -> bool:
     return not any(f() for f in (checkEtcd, checkFailover, checkRemoteTemporals, checkExtraUrls))
 
 def checkEtcd() -> bool:
