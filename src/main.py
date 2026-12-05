@@ -26,7 +26,7 @@ def getConfig():
         "requestTimeout": int(os.getenv("FENCER_REQUEST_TIMEOUT_SECONDS", "3")), # timeout for requests
         "logHeartbeatInterval": int(os.getenv("FENCER_LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
         "dryRun": os.getenv("FENCE_DRY_RUN", "0") == "1",
-        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",")],
+        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",") if i.strip()],
         "data": os.getenv("FENCER_DATA", "/fencer/data.json"),
         "forceUnfence": os.getenv("FENCER_FLUSH_DATA", "0") == "1",
         "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "60")) # time to wait before fence attempt
