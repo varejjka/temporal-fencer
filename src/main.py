@@ -33,41 +33,40 @@ def getConfig():
     }
 
 def main():
-    isolationTs = 0
+    isolationTs = {}
     signal.signal(signal.SIGTERM, handleSigterm)
     lastHeartbeatLogTime = time.monotonic()
     socket.gethostbyname_ex(config["haproxyMgmtService"]) # exit if no haproxy mgmt service 
     while not stop.is_set():
-        data = getData()
-        if data["fenced"]:  # if fencing active in data file
-            log.info("Fencing active in data file! Will fence without checks!")
-            fenceNamespaces()
-            time.sleep(config['checkInterval'])
-            continue
-        if checkIsolation(): # if all checks failed
-            if not config["dryRun"]:
-                if isolationTs == 0:
-                    isolationTs = int(time.time())
-                else:
-                    if int(time.time()) - isolationTs > config["gracePeriod"]:
-                        fenceNamespaces()
-                        isolationTs = 0
-                        with open(config['data'], 'w', encoding='utf-8') as f:
-                            json.dump({"fenced": True, "ts": int(time.time())}, f)
+        for namespace in config["temporalNamespaces"]:
+            data = getData()
+            if checkNsFenced(data=data, namespace=namespace): # if ns already fenced skip checks and continue fencing
+                stopHaproxyFrontend(namespace=namespace, writeData=False)
+                time.sleep(1)
+                continue
+            elif checkIsolation(): # if all checks failed          
+                if not config["dryRun"]:
+                    if isolationTs.get(namespace, 0) == 0:
+                        isolationTs[namespace] = int(time.time())
                     else:
-                        log.info("Will skip fence due to grace period")
-            else:
-                log.info(f"DRY RUN")
-        else:   # if not all checks failed
-            isolationTs = 0
+                        if int(time.time()) - isolationTs[namespace] > config["gracePeriod"]:
+                            stopHaproxyFrontend(namespace=namespace, writeData=True)
+                        else:
+                            log.info(f"Will skip fence {namespace} due to grace period")
+                else:
+                    log.info(f"DRY RUN")
+            else:   # if checks passed (not all failed)
+                isolationTs[namespace] = 0
         lastHeartbeatLogTime = logHeartBeat(lastHeartbeatLogTime)
         stop.wait(config['checkInterval'])
     log.info("Got SIGTERM.")
 
-def fenceNamespaces():
-    for namespace in config['temporalNamespaces']:
-        stopHaproxyFrontend(namespace) 
-
+def checkNsFenced(data: dict, namespace: str) -> bool:
+    if data.get(namespace):  # if fencing active in data file
+        log.info(f"Namespace {namespace} fenced in data file!")
+        return True
+    return False
+           
 def checkIsolation() -> bool:
     return not any(f() for f in (checkEtcd, checkFailover, checkRemoteTemporals, checkExtraUrls))
 
@@ -129,7 +128,7 @@ def grpcCheck(target) -> bool:
         log.warning(f"GRPC check failed for {target}")
         return False
 
-def stopHaproxyFrontend(namespace) -> bool:
+def stopHaproxyFrontend(namespace: str, writeData: bool):
     log.info(f"Try to fence namespace {namespace}")
     payload = f"disable frontend {namespace};shutdown sessions server {namespace}/{config['temporalLocalInstance']}\n".encode("utf-8") 
     _, _, podIps = socket.gethostbyname_ex(config["haproxyMgmtService"])
@@ -142,25 +141,29 @@ def stopHaproxyFrontend(namespace) -> bool:
                 s.sendall(payload)
                 s.recv(4096)
             log.info(f"Fence request sent to {ip}")
+            if writeData:
+                writeFenceData(namespace)
         except OSError:
             log.error(f"Fence failed for namespace {namespace} on haproxy {ip}")
-            sys.exit(1)
 
 def initData():
-    if not os.path.exists(config['data']):
+    if not os.path.exists(config['data']) or config['forceUnfence']:
+        data = {namespace: False for namespace in config["temporalNamespaces"]}
         with open(config['data'], 'w', encoding='utf-8') as f:
-            json.dump({"fenced": False, "ts": int(time.time())}, f)
-            log.info("Data file not exists - created")
-
-    if config['forceUnfence']:
-        with open(config['data'], 'w', encoding='utf-8') as f:
-            json.dump({"fenced": False, "ts": int(time.time())}, f)
-            log.info("Unfenced by force")
+            json.dump(data, f)
+        log.info("Data file initialized/flushed")
 
 def getData():    
     with open(config['data'], 'r', encoding='utf-8') as f:
         data = json.load(f)
     return data
+
+def writeFenceData(namespace): # read and change ns fence status
+    data = getData()
+    data[namespace] = True      
+    with open(config['data'], 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+    log.info(f"Write fence to data file for {namespace}")
 
 if __name__ == "__main__":
     logging.basicConfig(
