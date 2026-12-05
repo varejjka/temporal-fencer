@@ -131,7 +131,7 @@ def grpcCheck(target) -> bool:
 
 def stopHaproxyFrontend(namespace) -> bool:
     log.info(f"Try to fence namespace {namespace}")
-    payload = f"disable frontend {namespace};shutdown sessions server {namespace}_{config['temporalLocalInstance']}/check\n".encode("utf-8") 
+    payload = f"disable frontend {namespace};shutdown sessions server {namespace}/{config['temporalLocalInstance']}\n".encode("utf-8") 
     _, _, podIps = socket.gethostbyname_ex(config["haproxyMgmtService"])
     log.info(f"Haproxy pod ips: {podIps}")
     for ip in set(podIps):
