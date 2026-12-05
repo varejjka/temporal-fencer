@@ -26,7 +26,7 @@ def getConfig():
         "requestTimeout": int(os.getenv("FENCER_REQUEST_TIMEOUT_SECONDS", "3")), # timeout for requests
         "logHeartbeatInterval": int(os.getenv("FENCER_LOG_HEARTBEAT_INTERVAL_SECONDS", "300")),
         "dryRun": os.getenv("FENCE_DRY_RUN", "0") == "1",
-        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",")],
+        "extraUrls": [i.strip() for i in os.getenv("FENCER_EXTRA_HTTP_URLS", "https://yandex.ru").split(",") if i.strip()],
         "data": os.getenv("FENCER_DATA", "/fencer/data.json"),
         "forceUnfence": os.getenv("FENCER_FLUSH_DATA", "0") == "1",
         "gracePeriod": int(os.getenv("FENCER_GRACE_PERIOD_SECONDS", "60")) # time to wait before fence attempt
@@ -38,9 +38,12 @@ def main():
     lastHeartbeatLogTime = time.monotonic()
     while not stop.is_set():
         socket.gethostbyname_ex(config["haproxyMgmtService"])
+        data = getData()
         if data["fenced"]:  # if fencing active in data file
             log.info("Fencing active in data file! Will fence without checks!")
             fenceNamespaces()
+            time.sleep(config['checkInterval'])
+            continue
         if checkIsolation(): # if all checks failed or f
             if not config["dryRun"]:
                 if isolationTs == 0:
@@ -58,7 +61,7 @@ def main():
         else:   # if not all checks failed
             isolationTs = 0
         lastHeartbeatLogTime = logHeartBeat(lastHeartbeatLogTime)
-        stop.wait(5)
+        stop.wait(config['checkInterval'])
     log.info("Got SIGTERM.")
 
 def fenceNamespaces():
@@ -138,12 +141,11 @@ def stopHaproxyFrontend(namespace) -> bool:
                 s.connect((ip, config["haproxyMgmtPort"]))
                 s.sendall(payload)
                 s.recv(4096)
-            return True
+            log.info(f"Fence request sent to {ip}")
         except OSError:
             log.error(f"Fence failed for namespace {namespace} on haproxy {ip}")
-    return False
 
-def loadData():
+def initData():
     if not os.path.exists(config['data']):
         with open(config['data'], 'w', encoding='utf-8') as f:
             json.dump({"fenced": False, "ts": int(time.time())}, f)
@@ -153,10 +155,10 @@ def loadData():
         with open(config['data'], 'w', encoding='utf-8') as f:
             json.dump({"fenced": False, "ts": int(time.time())}, f)
             log.info("Unfenced by force")
-    
+
+def getData():    
     with open(config['data'], 'r', encoding='utf-8') as f:
         data = json.load(f)
-        log.info('Data loaded')
     return data
 
 if __name__ == "__main__":
@@ -172,6 +174,6 @@ if __name__ == "__main__":
     remoteTemporalInstances = [v for v in config["temporalClusterMeta"].values()]
     remoteTemporalInstances.remove(config["temporalClusterMeta"][config["temporalLocalInstance"]])
     client = etcd3.client(host=config["etcdHost"], port=config["etcdPort"], timeout=config["requestTimeout"])
-    data = loadData()       
+    initData()
     log.info(f"Started.")
     main()
