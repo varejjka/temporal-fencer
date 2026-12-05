@@ -36,15 +36,15 @@ def main():
     isolationTs = 0
     signal.signal(signal.SIGTERM, handleSigterm)
     lastHeartbeatLogTime = time.monotonic()
+    socket.gethostbyname_ex(config["haproxyMgmtService"]) # exit if no haproxy mgmt service 
     while not stop.is_set():
-        socket.gethostbyname_ex(config["haproxyMgmtService"])
         data = getData()
         if data["fenced"]:  # if fencing active in data file
             log.info("Fencing active in data file! Will fence without checks!")
             fenceNamespaces()
             time.sleep(config['checkInterval'])
             continue
-        if checkIsolation(): # if all checks failed or f
+        if checkIsolation(): # if all checks failed
             if not config["dryRun"]:
                 if isolationTs == 0:
                     isolationTs = int(time.time())
