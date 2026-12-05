@@ -84,7 +84,7 @@ def checkRemoteTemporals() -> bool:
         addr = f"{temporal}:{config['temporalGrpcPort']}"
         if grpcCheck(addr):
             return True
-    log.error("All remote temporal frontends dead")
+    log.error("All remote temporal frontends unreachable")
     return False
 
 def checkFailover() -> bool:
@@ -111,7 +111,7 @@ def handleSigterm(signum, frame):
 def logHeartBeat(logTime):
     now = time.monotonic()
     if now - logTime >= config["logHeartbeatInterval"]:
-        log.info(f"I'm alive")
+        log.info("I'm alive")
         return now
     return logTime
 
