@@ -42,6 +42,7 @@ def main():
         if data["fenced"]:  # if fencing active in data file
             log.info("Fencing active in data file! Will fence without checks!")
             fenceNamespaces()
+            continue
         if checkIsolation(): # if all checks failed or f
             if not config["dryRun"]:
                 if isolationTs == 0:
