@@ -140,10 +140,8 @@ def stopHaproxyFrontend(namespace) -> bool:
                 s.sendall(payload)
                 s.recv(4096)
             log.info(f"Fence request sent to {ip}")
-            return True
         except OSError:
             log.error(f"Fence failed for namespace {namespace} on haproxy {ip}")
-    return False
 
 def initData():
     if not os.path.exists(config['data']):
