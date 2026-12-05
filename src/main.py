@@ -144,6 +144,7 @@ def stopHaproxyFrontend(namespace) -> bool:
             log.info(f"Fence request sent to {ip}")
         except OSError:
             log.error(f"Fence failed for namespace {namespace} on haproxy {ip}")
+            sys.exit(1)
 
 def initData():
     if not os.path.exists(config['data']):
