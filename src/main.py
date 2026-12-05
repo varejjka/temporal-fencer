@@ -38,6 +38,7 @@ def main():
     lastHeartbeatLogTime = time.monotonic()
     while not stop.is_set():
         socket.gethostbyname_ex(config["haproxyMgmtService"])
+        data = getData()
         if data["fenced"]:  # if fencing active in data file
             log.info("Fencing active in data file! Will fence without checks!")
             fenceNamespaces()
@@ -138,12 +139,13 @@ def stopHaproxyFrontend(namespace) -> bool:
                 s.connect((ip, config["haproxyMgmtPort"]))
                 s.sendall(payload)
                 s.recv(4096)
+            log.info(f"Fence request sent to {ip}")
             return True
         except OSError:
             log.error(f"Fence failed for namespace {namespace} on haproxy {ip}")
     return False
 
-def loadData():
+def initData():
     if not os.path.exists(config['data']):
         with open(config['data'], 'w', encoding='utf-8') as f:
             json.dump({"fenced": False, "ts": int(time.time())}, f)
@@ -153,10 +155,10 @@ def loadData():
         with open(config['data'], 'w', encoding='utf-8') as f:
             json.dump({"fenced": False, "ts": int(time.time())}, f)
             log.info("Unfenced by force")
-    
+
+def getData():    
     with open(config['data'], 'r', encoding='utf-8') as f:
         data = json.load(f)
-        log.info('Data loaded')
     return data
 
 if __name__ == "__main__":
@@ -172,6 +174,6 @@ if __name__ == "__main__":
     remoteTemporalInstances = [v for v in config["temporalClusterMeta"].values()]
     remoteTemporalInstances.remove(config["temporalClusterMeta"][config["temporalLocalInstance"]])
     client = etcd3.client(host=config["etcdHost"], port=config["etcdPort"], timeout=config["requestTimeout"])
-    data = loadData()       
+    initData()
     log.info(f"Started.")
     main()
