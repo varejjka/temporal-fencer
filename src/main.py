@@ -42,6 +42,7 @@ def main():
         if data["fenced"]:  # if fencing active in data file
             log.info("Fencing active in data file! Will fence without checks!")
             fenceNamespaces()
+            time.sleep(config['checkInterval'])
             continue
         if checkIsolation(): # if all checks failed or f
             if not config["dryRun"]:
@@ -60,7 +61,7 @@ def main():
         else:   # if not all checks failed
             isolationTs = 0
         lastHeartbeatLogTime = logHeartBeat(lastHeartbeatLogTime)
-        stop.wait(5)
+        stop.wait(config['checkInterval'])
     log.info("Got SIGTERM.")
 
 def fenceNamespaces():
