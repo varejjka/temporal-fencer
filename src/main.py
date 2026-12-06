@@ -89,6 +89,7 @@ def checkRemoteTemporals() -> bool:
 def checkFailover() -> bool:
     try:
         r = requests.get(f"{config['failoverUrl']}", timeout=config["requestTimeout"])
+        r.raise_for_status()
         return r.status_code == 200
     except requests.RequestException as e:
         log.error(f"Check failover {config['failoverUrl']} failed")
@@ -98,6 +99,7 @@ def checkExtraUrls() -> bool:
     for url in config['extraUrls']:
         try:
             r = requests.get(f"{url}", timeout=config["requestTimeout"])
+            r.raise_for_status()
             return r.status_code == 200
         except requests.RequestException as e:
             log.warning(f"Check extra url {url} failed")
